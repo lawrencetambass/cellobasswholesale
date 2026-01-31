@@ -240,6 +240,18 @@
                 <textarea id="notes" rows="2" class="w-full bg-transparent border-b border-[#e5e1dc] focus:border-[#8c8279] outline-none text-sm py-1 transition duration-300" placeholder="額外要求..."></textarea>
             </section>
 
+            <!-- 結算顯示 -->
+            <div id="summary-panel" class="p-6 bg-[#fcfbf9] border border-[#e5e1dc] rounded-3xl space-y-2">
+                <div class="flex justify-between items-center text-[11px] font-bold uppercase tracking-widest text-[#a39c94]">
+                    <span>總計數量 Total Quantity</span>
+                    <span id="total-qty" class="text-[#5c554f]">0 件</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-[11px] font-bold uppercase tracking-widest text-[#a39c94]">預估總額 Estimated Total</span>
+                    <span id="total-amount" class="text-lg font-light text-[#8da392]">$0</span>
+                </div>
+            </div>
+
             <!-- 提交 -->
             <div class="pt-6 space-y-4 text-center">
                 <button type="submit" id="submitBtn" class="btn-minimal w-full py-4 text-white text-xs font-bold uppercase tracking-[0.3em] rounded-full shadow-lg">
@@ -279,6 +291,7 @@
         let currentMode = 'wholesale'; // 預設批發價模式
         let celloSmallSelections = {}; // 紀錄大提琴各尺寸數量
         let celloLargeSelections = {}; // 紀錄大提琴(大)各尺寸數量
+        let otherProductSelections = {}; // 紀錄其他產品 ID 及對應數量
 
         function renderProducts() {
             updateCelloDisplay();
@@ -288,6 +301,8 @@
             
             document.getElementById('current-mode-label').innerText = 
                 currentMode === 'wholesale' ? "目前顯示：批發價 Wholesale Mode" : "目前顯示：零售價 Retail Mode";
+            
+            calculateTotals();
         }
 
         // 大提琴 (小) 邏輯
@@ -324,11 +339,13 @@
                 celloLargeSelections[size] = currentQty;
                 document.getElementById('qty-cello-large').value = currentQty;
             }
+            calculateTotals();
         }
 
         function createProductHTML(p) {
             const price = currentMode === 'wholesale' ? p.wholesale : p.retail;
             const priceLabel = currentMode === 'wholesale' ? "批發價" : "零售價";
+            const currentQty = otherProductSelections[p.id] || 0;
             
             return `
                 <div class="product-item product-card flex items-center justify-between p-4 rounded-2xl">
@@ -340,7 +357,7 @@
                     </div>
                     <div class="flex items-center space-x-3">
                         <button type="button" onclick="changeQty('${p.id}', -1)" class="w-7 h-7 rounded-full border border-[#e5e1dc] flex items-center justify-center text-[#a39c94] hover:bg-gray-50">-</button>
-                        <input type="number" id="qty-${p.id}" min="0" value="0" data-name="${p.name}" data-price="${price}" class="quantity-input w-6 bg-transparent text-center text-sm font-medium" readonly>
+                        <input type="number" id="qty-${p.id}" min="0" value="${currentQty}" data-name="${p.name}" data-price="${price}" class="quantity-input w-6 bg-transparent text-center text-sm font-medium" readonly>
                         <button type="button" onclick="changeQty('${p.id}', 1)" class="w-7 h-7 rounded-full border border-[#e5e1dc] flex items-center justify-center text-[#a39c94] hover:bg-gray-50">+</button>
                     </div>
                 </div>
@@ -349,9 +366,44 @@
 
         function changeQty(id, delta) {
             const input = document.getElementById(`qty-${id}`);
-            let val = parseInt(input.value) + delta;
+            let val = (otherProductSelections[id] || 0) + delta;
             if (val < 0) val = 0;
+            otherProductSelections[id] = val;
             input.value = val;
+            calculateTotals();
+        }
+
+        function calculateTotals() {
+            let totalQty = 0;
+            let totalAmount = 0;
+
+            // 大提琴 (小)
+            const csPrice = currentMode === 'wholesale' ? products.celloSmallPrice.wholesale : products.celloSmallPrice.retail;
+            for (const qty of Object.values(celloSmallSelections)) {
+                totalQty += qty;
+                totalAmount += qty * csPrice;
+            }
+
+            // 大提琴 (大)
+            const clPrice = currentMode === 'wholesale' ? products.celloLargePrice.wholesale : products.celloLargePrice.retail;
+            for (const qty of Object.values(celloLargeSelections)) {
+                totalQty += qty;
+                totalAmount += qty * clPrice;
+            }
+
+            // 其他產品
+            const allOther = [...products.hybrid, ...products.solid];
+            for (const [id, qty] of Object.entries(otherProductSelections)) {
+                const prod = allOther.find(p => p.id === id);
+                if (prod && qty > 0) {
+                    const price = currentMode === 'wholesale' ? prod.wholesale : prod.retail;
+                    totalQty += qty;
+                    totalAmount += qty * price;
+                }
+            }
+
+            document.getElementById('total-qty').innerText = `${totalQty} 件`;
+            document.getElementById('total-amount').innerText = `$${totalAmount.toLocaleString()}`;
         }
 
         function setPriceMode(mode) {
@@ -403,13 +455,15 @@
             }
 
             // 處理其他產品
-            document.querySelectorAll('.quantity-input').forEach(input => {
-                const qty = parseInt(input.value);
+            const allOther = [...products.hybrid, ...products.solid];
+            for (const [id, qty] of Object.entries(otherProductSelections)) {
                 if (qty > 0) {
-                    orderDetails += `- ${input.getAttribute('data-name')}: ${qty} (單價: $${input.getAttribute('data-price')})\n`;
+                    const prod = allOther.find(p => p.id === id);
+                    const price = currentMode === 'wholesale' ? prod.wholesale : prod.retail;
+                    orderDetails += `- ${prod.name}: ${qty} (單價: $${price})\n`;
                     totalItems += qty;
                 }
-            });
+            }
 
             if (totalItems === 0) {
                 showStatus("請選擇至少一件產品 Select at least one item", "text-amber-700 bg-amber-50");
@@ -433,7 +487,7 @@
                 orderForm.reset();
                 celloSmallSelections = {};
                 celloLargeSelections = {};
-                document.querySelectorAll('.quantity-input').forEach(i => i.value = 0);
+                otherProductSelections = {};
                 renderProducts();
             }, function(error) {
                 showStatus("❌ 送出失敗，請檢查網路或稍後再試。", "text-rose-700 bg-rose-50");
